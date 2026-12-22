@@ -1,12 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project>
   <PropertyGroup>
-    <VersionPrefix Condition=" '$(VersionPrefix)' == '' ">5.2.1</VersionPrefix>
+    <VersionPrefix Condition=" '$(VersionPrefix)' == '' ">5.3.0</VersionPrefix>
+    <!-- Preserve the strong-named assembly identity for 5.2.0 consumers. -->
+    <AssemblyVersion>5.2.0.0</AssemblyVersion>
+    <FileVersion>$(VersionPrefix.Split('-')[0]).0</FileVersion>
+    <EnablePackageValidation>true</EnablePackageValidation>
+    <PackageValidationBaselineVersion>5.2.0</PackageValidationBaselineVersion>
     <VersionSuffix Condition="$(VersionSuffix) == '' and '$(Configuration)' == 'Debug' ">debug</VersionSuffix>
     <Authors>Matthew Erbs, Serilog Contributors</Authors>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
-    <PackageProjectUrl>https://github.com/serilog/serilog-sinks-splunk</PackageProjectUrl>
-    <RepositoryUrl>https://github.com/serilog/serilog-sinks-splunk</RepositoryUrl>
+    <PackageProjectUrl>https://github.com/serilog-contrib/serilog-sinks-splunk</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/serilog-contrib/serilog-sinks-splunk</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <LangVersion>latest</LangVersion>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
