@@ -417,7 +417,7 @@ namespace Sample
             var loggerConfig = new LoggerConfiguration()
                 .Enrich.FromLogContext()
                 .Enrich.WithExceptionDetails()
-                .Enrich.WithCorrelationId(addValueIfHeaderAbsence: true)
+                .Enrich.WithRequestHeader("X-Correlation-Id", "CorrelationId")
                 .MinimumLevel.Verbose()
                 .WriteTo.EventCollector(
                     SPLUNK_ENDPOINT,
@@ -435,6 +435,7 @@ namespace Sample
                 activity.Start();
                 Activity.Current = activity;
                 http.HttpContext.TraceIdentifier = activity.Id;
+                http.HttpContext.Request.Headers["X-Correlation-Id"] = Guid.NewGuid().ToString();
 
                 Log.Logger = logger;
 

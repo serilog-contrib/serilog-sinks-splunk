@@ -19,7 +19,9 @@ using Serilog.Events;
 using Serilog.Formatting;
 using Serilog.Sinks.Splunk;
 using System;
+using System.ComponentModel;
 using System.Net.Http;
+using System.Runtime.CompilerServices;
 
 namespace Serilog
 {
@@ -43,14 +45,15 @@ namespace Serilog
         /// <param name="formatProvider">Supplies culture-specific formatting information, or null.</param>
         /// <param name="renderTemplate">If true, the message template will be rendered</param>
         /// <param name="renderMessage">Include "RenderedMessage" parameter in output JSON message.</param>
-        /// <param name="batchIntervalInSeconds">The interval in seconds that the queue should be instpected for batching</param>
+        /// <param name="batchIntervalInSeconds">The interval in seconds for buffering events</param>
         /// <param name="batchSizeLimit">The size of the batch</param>
-        /// <param name="queueLimit">Maximum number of events in the queue</param>
+        /// <param name="queueLimit">Maximum queued events. Omit for an unbounded queue.</param>
         /// <param name="messageHandler">The handler used to send HTTP requests</param>
         /// <param name="levelSwitch">A switch allowing the pass-through minimum level to be changed at runtime.</param>
         /// <param name="subSecondPrecision">Timestamp sub-second precision. Splunk props.conf setup is required.</param>
         /// <param name="includeHost">If true and host is not explicitly set, automatically uses the machine name as the host value.</param>
-        /// <returns></returns>
+        /// <param name="retryTimeLimitInSeconds">Approximate time budget for retrying failed batches. Omit to use Serilog's default. Zero disables retries.</param>
+        /// <param name="eagerlyEmitFirstEvent">Send the first event without waiting for the batch to fill. Defaults to true.</param>
         public static LoggerConfiguration EventCollector(
             this LoggerSinkConfiguration configuration,
             string splunkHost,
@@ -70,20 +73,17 @@ namespace Serilog
             HttpMessageHandler messageHandler = null,
             LoggingLevelSwitch levelSwitch = null,
             SubSecondPrecision subSecondPrecision = SubSecondPrecision.Milliseconds,
-            bool includeHost = false)
+            bool includeHost = false,
+            int? retryTimeLimitInSeconds = null,
+            bool eagerlyEmitFirstEvent = true)
         {
             if (configuration == null) throw new ArgumentNullException(nameof(configuration));
 
             if (includeHost && string.IsNullOrWhiteSpace(host))
                 host = Environment.MachineName;
 
-            var batchingOptions = new BatchingOptions
-            {
-                BatchSizeLimit = batchSizeLimit,
-                BufferingTimeLimit = TimeSpan.FromSeconds(batchIntervalInSeconds),
-                EagerlyEmitFirstEvent = true,
-                QueueLimit = queueLimit
-            };
+            var batchingOptions = CreateBatchingOptions(batchIntervalInSeconds, batchSizeLimit, queueLimit,
+                retryTimeLimitInSeconds, eagerlyEmitFirstEvent);
 
             var eventCollectorSink = new EventCollectorSink(
                 splunkHost,
@@ -111,12 +111,15 @@ namespace Serilog
         /// <param name="jsonFormatter">The text formatter used to render log events into a JSON format for consumption by Splunk</param>
         /// <param name="uriPath">Change the default endpoint of the Event Collector e.g. services/collector/event</param>
         /// <param name="restrictedToMinimumLevel">The minimum log event level required in order to write an event to the sink.</param>
-        /// <param name="batchIntervalInSeconds">The interval in seconds that the queue should be instpected for batching</param>
+        /// <param name="batchIntervalInSeconds">The interval in seconds for buffering events</param>
         /// <param name="batchSizeLimit">The size of the batch</param>
-        /// <param name="queueLimit">Maximum number of events in the queue</param>
+        /// <param name="queueLimit">Maximum queued events. Omit for an unbounded queue.</param>
         /// <param name="messageHandler">The handler used to send HTTP requests</param>
         /// <param name="levelSwitch">A switch allowing the pass-through minimum level to be changed at runtime.</param>
-        /// <returns></returns>
+        /// <param name="retryTimeLimitInSeconds">Approximate time budget for retrying failed batches. Omit to use Serilog's default. Zero disables retries.</param>
+        /// <param name="eagerlyEmitFirstEvent">Send the first event without waiting for the batch to fill. Defaults to true.</param>
+        // Keep long positional calls with a default URI bound to the standard overload.
+        [OverloadResolutionPriority(-1)]
         public static LoggerConfiguration EventCollector(
             this LoggerSinkConfiguration configuration,
             string splunkHost,
@@ -128,19 +131,15 @@ namespace Serilog
             int batchSizeLimit = 100,
             int? queueLimit = null,
             HttpMessageHandler messageHandler = null,
-            LoggingLevelSwitch levelSwitch = null)
+            LoggingLevelSwitch levelSwitch = null,
+            int? retryTimeLimitInSeconds = null,
+            bool eagerlyEmitFirstEvent = true)
         {
             if (configuration == null) throw new ArgumentNullException(nameof(configuration));
             if (jsonFormatter == null) throw new ArgumentNullException(nameof(jsonFormatter));
 
-
-            var batchingOptions = new BatchingOptions
-            {
-                BatchSizeLimit = batchSizeLimit,
-                BufferingTimeLimit = TimeSpan.FromSeconds(batchIntervalInSeconds),
-                EagerlyEmitFirstEvent = true,
-                QueueLimit = queueLimit
-            };
+            var batchingOptions = CreateBatchingOptions(batchIntervalInSeconds, batchSizeLimit, queueLimit,
+                retryTimeLimitInSeconds, eagerlyEmitFirstEvent);
 
             var eventCollectorSink = new EventCollectorSink(
                 splunkHost,
@@ -166,17 +165,18 @@ namespace Serilog
         /// <param name="host">The host of the event</param>
         /// <param name="restrictedToMinimumLevel">The minimum log event level required in order to write an event to the sink.</param>
         /// <param name="formatProvider">Supplies culture-specific formatting information, or null.</param>
-        /// <param name="renderTemplate">If ture, the message template will be rendered</param>
-        /// <param name="batchIntervalInSeconds">The interval in seconds that the queue should be instpected for batching</param>
+        /// <param name="renderTemplate">If true, the message template will be rendered</param>
+        /// <param name="batchIntervalInSeconds">The interval in seconds for buffering events</param>
         /// <param name="batchSizeLimit">The size of the batch</param>
-        /// <param name="queueLimit">Maximum number of events in the queue</param>
+        /// <param name="queueLimit">Maximum queued events. Omit for an unbounded queue.</param>
         /// <param name="messageHandler">The handler used to send HTTP requests</param>
         /// <param name="levelSwitch">A switch allowing the pass-through minimum level to be changed at runtime.</param>
         /// <param name="fields">Customfields that will be indexed in splunk with this event</param>
         /// <param name="renderMessage">Include "RenderedMessage" parameter in output JSON message.</param>
         /// <param name="subSecondPrecision">Timestamp sub-second precision. Splunk props.conf setup is required.</param>
         /// <param name="includeHost">If true and host is not explicitly set, automatically uses the machine name as the host value.</param>
-        /// <returns></returns>
+        /// <param name="retryTimeLimitInSeconds">Approximate time budget for retrying failed batches. Omit to use Serilog's default. Zero disables retries.</param>
+        /// <param name="eagerlyEmitFirstEvent">Send the first event without waiting for the batch to fill. Defaults to true.</param>
         public static LoggerConfiguration EventCollector(
             this LoggerSinkConfiguration configuration,
             string splunkHost,
@@ -197,20 +197,17 @@ namespace Serilog
             HttpMessageHandler messageHandler = null,
             LoggingLevelSwitch levelSwitch = null,
             SubSecondPrecision subSecondPrecision = SubSecondPrecision.Milliseconds,
-            bool includeHost = false)
+            bool includeHost = false,
+            int? retryTimeLimitInSeconds = null,
+            bool eagerlyEmitFirstEvent = true)
         {
             if (configuration == null) throw new ArgumentNullException(nameof(configuration));
 
             if (includeHost && string.IsNullOrWhiteSpace(host))
                 host = Environment.MachineName;
 
-            var batchingOptions = new BatchingOptions
-            {
-                BatchSizeLimit = batchSizeLimit,
-                BufferingTimeLimit = TimeSpan.FromSeconds(batchIntervalInSeconds),
-                EagerlyEmitFirstEvent = true,
-                QueueLimit = queueLimit
-            };
+            var batchingOptions = CreateBatchingOptions(batchIntervalInSeconds, batchSizeLimit, queueLimit,
+                retryTimeLimitInSeconds, eagerlyEmitFirstEvent);
 
             var eventCollectorSink = new EventCollectorSink(
                splunkHost,
@@ -230,5 +227,69 @@ namespace Serilog
 
             return configuration.Sink(eventCollectorSink, batchingOptions, restrictedToMinimumLevel, levelSwitch);
         }
+
+        private static BatchingOptions CreateBatchingOptions(int batchIntervalInSeconds, int batchSizeLimit,
+            int? queueLimit, int? retryTimeLimitInSeconds, bool eagerlyEmitFirstEvent)
+        {
+            if (retryTimeLimitInSeconds < 0)
+                throw new ArgumentOutOfRangeException(nameof(retryTimeLimitInSeconds));
+
+            var options = new BatchingOptions
+            {
+                BatchSizeLimit = batchSizeLimit,
+                BufferingTimeLimit = TimeSpan.FromSeconds(batchIntervalInSeconds),
+                EagerlyEmitFirstEvent = eagerlyEmitFirstEvent,
+                QueueLimit = queueLimit
+            };
+
+            if (retryTimeLimitInSeconds.HasValue)
+                options.RetryTimeLimit = TimeSpan.FromSeconds(retryTimeLimitInSeconds.Value);
+
+            return options;
+        }
+
+        // Keep the 5.2 signatures for binary compatibility. Requiring all arguments here
+        // lets source callers omit optional arguments without ambiguous overloads.
+        /// <summary>Preserves the entry point for applications compiled against earlier versions.</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        public static LoggerConfiguration EventCollector(
+            this LoggerSinkConfiguration configuration, string splunkHost, string eventCollectorToken,
+            string uriPath, string source, string sourceType, string host, string index,
+            LogEventLevel restrictedToMinimumLevel, IFormatProvider formatProvider, bool renderTemplate,
+            bool renderMessage, int batchIntervalInSeconds, int batchSizeLimit, int? queueLimit,
+            HttpMessageHandler messageHandler, LoggingLevelSwitch levelSwitch,
+            SubSecondPrecision subSecondPrecision, bool includeHost) =>
+            EventCollector(
+                configuration, splunkHost, eventCollectorToken, uriPath, source, sourceType, host, index,
+                restrictedToMinimumLevel, formatProvider, renderTemplate, renderMessage,
+                batchIntervalInSeconds, batchSizeLimit, queueLimit, messageHandler, levelSwitch,
+                subSecondPrecision, includeHost, retryTimeLimitInSeconds: null, eagerlyEmitFirstEvent: true);
+
+        /// <summary>Preserves the entry point for applications compiled against earlier versions.</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        public static LoggerConfiguration EventCollector(
+            this LoggerSinkConfiguration configuration, string splunkHost, string eventCollectorToken,
+            ITextFormatter jsonFormatter, string uriPath, LogEventLevel restrictedToMinimumLevel,
+            int batchIntervalInSeconds, int batchSizeLimit, int? queueLimit, HttpMessageHandler messageHandler,
+            LoggingLevelSwitch levelSwitch) =>
+            EventCollector(
+                configuration, splunkHost, eventCollectorToken, jsonFormatter, uriPath,
+                restrictedToMinimumLevel, batchIntervalInSeconds, batchSizeLimit, queueLimit, messageHandler,
+                levelSwitch, retryTimeLimitInSeconds: null, eagerlyEmitFirstEvent: true);
+
+        /// <summary>Preserves the entry point for applications compiled against earlier versions.</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        public static LoggerConfiguration EventCollector(
+            this LoggerSinkConfiguration configuration, string splunkHost, string eventCollectorToken,
+            CustomFields fields, string uriPath, string source, string sourceType, string host, string index,
+            LogEventLevel restrictedToMinimumLevel, IFormatProvider formatProvider, bool renderTemplate,
+            bool renderMessage, int batchIntervalInSeconds, int batchSizeLimit, int? queueLimit,
+            HttpMessageHandler messageHandler, LoggingLevelSwitch levelSwitch,
+            SubSecondPrecision subSecondPrecision, bool includeHost) =>
+            EventCollector(
+                configuration, splunkHost, eventCollectorToken, fields, uriPath, source, sourceType, host,
+                index, restrictedToMinimumLevel, formatProvider, renderTemplate, renderMessage,
+                batchIntervalInSeconds, batchSizeLimit, queueLimit, messageHandler, levelSwitch,
+                subSecondPrecision, includeHost, retryTimeLimitInSeconds: null, eagerlyEmitFirstEvent: true);
     }
 }

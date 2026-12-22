@@ -23,7 +23,7 @@ namespace Serilog.Sinks.Splunk
     /// </summary>
     public class SplunkUdpSinkConnectionInfo
     {
-        private int _queueSizeLimit;
+        private int _queueSizeLimit = 100_000;
 
         /// <summary>
         /// Splunk host.
