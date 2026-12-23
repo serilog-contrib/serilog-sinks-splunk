@@ -2,6 +2,8 @@
 - Add .NET 11 support
 - [#289](https://github.com/serilog-contrib/serilog-sinks-splunk/issues/289) Add `retryTimeLimitInSeconds` and `eagerlyEmitFirstEvent` options to the Event Collector sink, in C# and JSON
 - Fix the UDP sink's default queue limit, which was 0 instead of the documented 100,000
+- Fix the TCP sink blocking startup until Splunk is available. It now waits up to 5 seconds, then connects in the background and reports errors to `SelfLog`.
+- Fix the TCP sink losing events logged just before the logger is disposed
 
 ## 5.2.0
 - Add .NET 10 support

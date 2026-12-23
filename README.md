@@ -29,7 +29,7 @@ If using the `TCP` or `UDP` sinks install the following packages
 * TCP: `Serilog.Sinks.Splunk.TCP`
 * UDP: `Serilog.Sinks.Splunk.UDP`
 
-To start using the Splunk Event Collector (Splunk 6.3 and above), logging can be setup as follows.
+To start using the Splunk Event Collector (Splunk 6.3 and above), [enable it and create a token in Splunk](https://dev.splunk.com/enterprise/docs/devtools/httpeventcollector/), then set up logging as follows.
 
 ```csharp
 var log = new LoggerConfiguration()
@@ -121,6 +121,69 @@ Or via `appsettings.json`:
 
 If `host` is explicitly set, it takes precedence over `includeHost`.
 
-More information about Serilog is available on the [wiki](https://github.com/serilog-contrib/serilog-sinks-splunk/wiki).
+### Formatters
+
+The Event Collector uses `SplunkJsonFormatter` by default. Pass `CompactSplunkJsonFormatter` for smaller events, or any other `ITextFormatter` that writes the JSON format the Event Collector expects.
+
+```csharp
+var log = new LoggerConfiguration()
+    .WriteTo.EventCollector(
+        "https://mysplunk:8088",
+        "myeventcollectortoken",
+        new CompactSplunkJsonFormatter())
+    .CreateLogger();
+```
+
+### TCP and UDP
+
+Both sinks take a connection info object with the IP address and port of a Splunk network input. Host names are not supported.
+
+```csharp
+var tcpLog = new LoggerConfiguration()
+    .WriteTo.SplunkViaTcp(new SplunkTcpSinkConnectionInfo("127.0.0.1", 10001))
+    .CreateLogger();
+
+var udpLog = new LoggerConfiguration()
+    .WriteTo.SplunkViaUdp(new SplunkUdpSinkConnectionInfo("127.0.0.1", 10000))
+    .CreateLogger();
+```
+
+| Sink | Setting | Default | Effect |
+| --- | --- | --- | --- |
+| TCP | `MaxQueueSize` | 10,000 | Maximum events waiting to be sent. The oldest events are dropped when the queue is full. |
+| UDP | `QueueSizeLimit` | 100,000 | Maximum events waiting to be sent. New events are dropped when the queue is full. |
+| UDP | `BatchPostingLimit` | 100 | Maximum events per batch. |
+| UDP | `Period` | 10 seconds | Maximum time to wait for a batch to fill. |
+
+The TCP sink tries to connect while the logger is being created, and waits up to 5 seconds. If Splunk is unavailable, events are queued while the sink keeps trying in the background.
+
+Events are sent as JSON. To use another format, pass a formatter:
+
+```csharp
+var log = new LoggerConfiguration()
+    .WriteTo.SplunkViaTcp(
+        new SplunkTcpSinkConnectionInfo("127.0.0.1", 10001) { MaxQueueSize = 20000 },
+        new MessageTemplateTextFormatter("{Timestamp:HH:mm} [{Level}] {Message}{NewLine}{Exception}"))
+    .CreateLogger();
+```
+
+### Troubleshooting
+
+The sinks report errors through Serilog's `SelfLog`, which is off by default:
+
+```csharp
+Serilog.Debugging.SelfLog.Enable(Console.Error);
+```
+
+- **Upgrading from 3.x:** the default Event Collector path changed from `services/collector` to `services/collector/event` in version 4.
+- **TLS errors on .NET Framework:** older applications may still try TLS 1.0. This registry entry lets .NET Framework 4.x applications use TLS 1.2. It applies to the whole machine:
+
+  ```cmd
+  reg add HKLM\SOFTWARE\Microsoft\.NETFramework\v4.0.30319 /v SchUseStrongCrypto /t REG_DWORD /d 1
+  ```
+
+  For 32-bit applications on 64-bit Windows, set the same value under `HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\v4.0.30319`.
+
+For more about Serilog, see [serilog.net](https://serilog.net).
 
 _Serilog is copyright &copy; 2013-2026 Serilog Contributors - Provided under the [Apache License, Version 2.0](http://apache.org/licenses/LICENSE-2.0.html). Needle and thread logo a derivative of work by [Kenneth Appiah](http://www.kensets.com/)._
