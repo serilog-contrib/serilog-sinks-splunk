@@ -123,14 +123,14 @@ If `host` is explicitly set, it takes precedence over `includeHost`.
 
 ### Formatters
 
-The Event Collector uses `SplunkJsonFormatter` by default. Pass `CompactSplunkJsonFormatter` for smaller events, or any other `ITextFormatter` that writes the JSON format the Event Collector expects.
+The Event Collector uses `SplunkJsonFormatter` by default. Pass `CompactSplunkJsonFormatter` for smaller events, with `renderTemplate: true` to include the message template, or any other `ITextFormatter` that writes the JSON format the Event Collector expects.
 
 ```csharp
 var log = new LoggerConfiguration()
     .WriteTo.EventCollector(
         "https://mysplunk:8088",
         "myeventcollectortoken",
-        new CompactSplunkJsonFormatter())
+        new CompactSplunkJsonFormatter(renderTemplate: true))
     .CreateLogger();
 ```
 
@@ -155,7 +155,9 @@ var udpLog = new LoggerConfiguration()
 | UDP | `BatchPostingLimit` | 100 | Maximum events per batch. |
 | UDP | `Period` | 10 seconds | Maximum time to wait for a batch to fill. |
 
-The TCP sink tries to connect while the logger is being created, and waits up to 5 seconds. If Splunk is unavailable, events are queued while the sink keeps trying in the background.
+The TCP sink tries to connect while the logger is being created, and waits up to 5 seconds. If Splunk is unavailable, events are queued while the sink keeps trying in the background. Disposing the logger sends the queued events, but gives up after 5 seconds without progress.
+
+The UDP sink drops events too large for a single packet (about 65 KB) and reports them to `SelfLog`.
 
 Events are sent as JSON. To use another format, pass a formatter:
 

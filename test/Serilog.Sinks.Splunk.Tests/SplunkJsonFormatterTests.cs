@@ -1,4 +1,4 @@
-﻿using Newtonsoft.Json;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Serilog.Events;
 using Serilog.Parsing;
@@ -97,6 +97,33 @@ namespace Serilog.Sinks.Splunk.Tests
                 new CustomField("role", new List<string>() { "service", "rest", "ESB" })
             });
             AssertValidJson(log => log.Information("One {Property}", 42), fields: metaData);
+        }
+
+        private static JObject FormatWithFields(CustomFields fields)
+        {
+            var output = new StringWriter();
+            var formatter = new SplunkJsonFormatter(false, true, null, null, null, null, null, fields);
+            using (var log = new LoggerConfiguration().WriteTo.Sink(new TextWriterSink(output, formatter)).CreateLogger())
+                log.Information("event-marker");
+            return JObject.Parse(output.ToString());
+        }
+
+        [Fact]
+        public void EmptyCustomFieldsAreValidJson()
+        {
+            Assert.Null(FormatWithFields(new CustomFields())["fields"]);
+        }
+
+        [Fact]
+        public void CustomFieldWithoutValuesIsValidJson()
+        {
+            var json = FormatWithFields(new CustomFields(new List<CustomField>
+            {
+                new CustomField("none", new List<string>()),
+                new CustomField("one", "a"),
+                new CustomField("two", new List<string> { "a", "b" })
+            }));
+            Assert.Equal("{\"none\":[],\"one\":\"a\",\"two\":[\"a\",\"b\"]}", json["fields"].ToString(Newtonsoft.Json.Formatting.None));
         }
 
         [Fact]

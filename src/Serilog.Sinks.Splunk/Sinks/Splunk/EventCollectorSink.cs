@@ -169,7 +169,7 @@ namespace Serilog.Sinks.Splunk
             ITextFormatter jsonFormatter,
             HttpMessageHandler messageHandler = null)
         {
-            _uriPath = uriPath;
+            _uriPath = uriPath ?? ConfigurationDefaults.DefaultEventCollectorPath;
             _splunkHost = splunkHost;
             _jsonFormatter = jsonFormatter;
 

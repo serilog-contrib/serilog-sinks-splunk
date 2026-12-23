@@ -129,7 +129,7 @@ namespace Serilog.Sinks.Splunk
                     suffixWriter.Write(",\"index\":");
                     JsonValueFormatter.WriteQuotedJsonString(index, suffixWriter);
                 }
-                if (customFields != null)
+                if (customFields?.CustomFieldList?.Count > 0)
                 {
                     // "fields": {"club":"glee", "wins",["regionals","nationals"]}
                     suffixWriter.Write(",\"fields\": {");
@@ -153,9 +153,9 @@ namespace Serilog.Sinks.Splunk
                             foreach (var cf in customField.ValueList)
                             {
                                 JsonValueFormatter.WriteQuotedJsonString(cf, suffixWriter);
-                                //Different behaviour if it is the last one
-                                suffixWriter.Write(--lastArrIndex > 0 ? "," : "]");
+                                if (--lastArrIndex > 0) suffixWriter.Write(',');
                             }
+                            suffixWriter.Write(']');
                         }
                         suffixWriter.Write(--lastFieldIndex > 0 ? "," : "}");
                     }

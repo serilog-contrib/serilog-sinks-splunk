@@ -4,6 +4,10 @@
 - Fix the UDP sink's default queue limit, which was 0 instead of the documented 100,000
 - Fix the TCP sink blocking startup until Splunk is available. It now waits up to 5 seconds, then connects in the background and reports errors to `SelfLog`.
 - Fix the TCP sink losing events logged just before the logger is disposed
+- Fix the TCP sink hanging on dispose when Splunk stops reading, and blocking callers when `MaxQueueSize` is very small
+- Fix the UDP sink resending a batch when one event is too large. That event is now dropped and reported to `SelfLog`
+- Fix invalid JSON when custom fields are empty
+- Fix `EventCollectorSink` failing when no URI path is given
 
 ## 5.2.0
 - Add .NET 10 support
