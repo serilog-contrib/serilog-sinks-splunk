@@ -50,9 +50,9 @@ namespace Splunk.Logging
 
                 _collection.Add(obj);
 
-                while (_collection.Count > Size)
+                // The reader may empty the queue at any time, so taking an entry here must not wait.
+                while (_collection.Count > Size && _collection.TryTake(out _))
                 {
-                    _collection.Take();
                 }
                 Progress.Report(true);
             }

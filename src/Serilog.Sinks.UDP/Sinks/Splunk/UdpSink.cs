@@ -13,6 +13,7 @@
 // limitations under the License.
 
 using Serilog.Core;
+using Serilog.Debugging;
 using Serilog.Events;
 using Serilog.Formatting;
 using System;
@@ -116,18 +117,30 @@ namespace Serilog.Sinks.Splunk
 
                 try
                 {
-                    _socket.Send(data);
+                    Send(data);
                 }
-                catch (SocketException)
+                catch (SocketException ex) when (ex.SocketErrorCode == SocketError.MessageSize)
                 {
-                    // Try to reconnect and log
-                    DisposeSocket();
-                    Connect();
-                    _socket.Send(data);
+                    // Retrying can't help, and would send the rest of the batch again.
+                    SelfLog.WriteLine("Dropped an event of {0} bytes because it is too large to send to Splunk over UDP", data.Length);
                 }
             }
         }
 
+        private void Send(byte[] data)
+        {
+            try
+            {
+                _socket.Send(data);
+            }
+            catch (SocketException)
+            {
+                // Try to reconnect and log. The error may belong to an earlier event, so only the second attempt counts.
+                DisposeSocket();
+                Connect();
+                _socket.Send(data);
+            }
+        }
 
         private static SplunkJsonFormatter CreateDefaultFormatter(IFormatProvider formatProvider, bool renderTemplate, bool renderMessage)
         {

@@ -15,6 +15,7 @@
  */
 using Serilog.Debugging;
 using System;
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -43,18 +44,19 @@ namespace Splunk.Logging
     public class TcpSocketWriter : IDisposable
     {
         // Longest time that the constructor waits for the first connection attempt, and that
-        // Dispose waits for a connection attempt that is still in progress.
-        private static readonly TimeSpan ConnectWait = TimeSpan.FromSeconds(5);
+        // Dispose waits without a connection being made or data being sent.
+        private static readonly TimeSpan WaitLimit = TimeSpan.FromSeconds(5);
 
         private FixedSizeQueue<string> eventQueue;
         private Thread queueListener;
         private ITcpReconnectionPolicy reconnectPolicy;
         private CancellationTokenSource tokenSource; // Must be private or Dispose will not function properly.
-        private readonly CancellationTokenSource abortConnect = new CancellationTokenSource();
+        private readonly CancellationTokenSource abort = new CancellationTokenSource();
         private Func<IPAddress, int, Socket> tryOpenSocket;
         private TaskCompletionSource<bool> disposed = new TaskCompletionSource<bool>();
 
-        private Socket socket;
+        private volatile Socket socket;
+        private int progress; // Changes when the first connection is made and when data is sent.
         private IPAddress host;
         private int port;
 
@@ -103,12 +105,13 @@ namespace Splunk.Logging
 
             queueListener = new Thread(() =>
             {
+                string entry = null;
                 try
                 {
                     this.socket = this.reconnectPolicy.Connect(tryOpenSocket, host, port, tokenSource.Token);
                     firstAttemptFinished.TrySetResult(true);
+                    Interlocked.Increment(ref progress);
 
-                    string entry = null;
                     while (this.socket != null) // null indicates that the thread has been cancelled and cleaned up.
                     {
                         if (entry == null)
@@ -131,12 +134,17 @@ namespace Splunk.Logging
 
                         try
                         {
-                            if (this.socket.Send(Encoding.UTF8.GetBytes(entry)) != -1)
+                            // Sent in parts so that Dispose can tell a slow connection from a stalled one.
+                            var data = Encoding.UTF8.GetBytes(entry);
+                            for (var sent = 0; sent < data.Length;)
                             {
-                                entry = null;
+                                abort.Token.ThrowIfCancellationRequested();
+                                sent += this.socket.Send(data, sent, Math.Min(data.Length - sent, 65_536), SocketFlags.None);
+                                Interlocked.Increment(ref progress);
                             }
+                            entry = null;
                         }
-                        catch (SocketException ex)
+                        catch (SocketException ex) when (!abort.IsCancellationRequested)
                         {
                             ReportFailure(ex);
                             this.socket.Dispose();
@@ -147,7 +155,7 @@ namespace Splunk.Logging
                 catch (Exception e)
                 {
                     // Stopping with nothing left to send is a normal shutdown.
-                    if (!tokenSource.IsCancellationRequested || eventQueue.Count > 0)
+                    if (!tokenSource.IsCancellationRequested || entry != null || eventQueue.Count > 0)
                     {
                         ReportFailure(e);
                     }
@@ -166,7 +174,7 @@ namespace Splunk.Logging
             });
             queueListener.IsBackground = true; // Prevent the thread from blocking the process from exiting.
             queueListener.Start();
-            firstAttemptFinished.Task.Wait(ConnectWait);
+            firstAttemptFinished.Task.Wait(WaitLimit);
         }
 
         private Socket OpenSocket(IPAddress host, int port)
@@ -174,7 +182,7 @@ namespace Splunk.Logging
             var socket = new Socket(SocketType.Stream, ProtocolType.Tcp);
             try
             {
-                using (abortConnect.Token.Register(socket.Dispose))
+                using (abort.Token.Register(socket.Dispose))
                 {
                     socket.Connect(host, port);
                 }
@@ -209,10 +217,26 @@ namespace Splunk.Logging
             // The following operations are idempotent. Issue a cancellation to tell the
             // writer thread to stop the queue from accepting entries and write what it has
             // before cleaning up, then wait until that cleanup is finished.
-            // A connection attempt in progress gets a short time to finish, so that queued entries can still be sent.
             this.tokenSource.Cancel();
-            this.abortConnect.CancelAfter(ConnectWait);
-            Task.Run(async () => await disposed.Task).Wait();
+
+            var lastProgress = Volatile.Read(ref progress);
+            var idle = Stopwatch.StartNew();
+            while (idle.Elapsed < WaitLimit)
+            {
+                if (disposed.Task.Wait(100)) return;
+
+                var currentProgress = Volatile.Read(ref progress);
+                if (currentProgress != lastProgress)
+                {
+                    lastProgress = currentProgress;
+                    idle.Restart();
+                }
+            }
+
+            // Splunk has stopped responding. Closing the socket ends a connection attempt or send that is still blocked.
+            this.abort.Cancel();
+            this.socket?.Dispose();
+            disposed.Task.Wait(WaitLimit);
         }
 
         /// <summary>

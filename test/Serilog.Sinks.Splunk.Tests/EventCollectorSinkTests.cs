@@ -67,6 +67,24 @@ namespace Serilog.Sinks.Splunk.Tests
         }
 
         [Fact]
+        public async Task MissingUriPathUsesTheDefault()
+        {
+            // The constructor that takes only a host and token also passes no path.
+            var handler = new FakeHandler();
+            using var sink = new EventCollectorSink(
+                "http://splunk.example.com:8088",
+                "test-token",
+                null,
+                new SplunkJsonFormatter(false, true, null),
+                handler);
+
+            await sink.EmitBatchAsync([new LogEvent(DateTimeOffset.Now, LogEventLevel.Information, null,
+                new MessageTemplateParser().Parse("test"), [])]);
+
+            Assert.Equal("http://splunk.example.com:8088/services/collector/event", handler.LastRequest.RequestUri.ToString());
+        }
+
+        [Fact]
         public async Task EmitBatchSendsRequestWithCorrectAuthHeaders()
         {
             var handler = new FakeHandler();
