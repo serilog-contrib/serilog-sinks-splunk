@@ -28,6 +28,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Serilog.Sinks.Splunk\Serilog.Sinks.Splunk.csproj" />
+    <ProjectReference Include="..\..\src\Serilog.Sinks.TCP\Serilog.Sinks.Splunk.TCP.csproj" />
     <ProjectReference Include="..\..\src\Serilog.Sinks.UDP\Serilog.Sinks.Splunk.UDP.csproj" />
   </ItemGroup>
 </Project>

@@ -13,6 +13,7 @@
  * License for the specific language governing permissions and limitations
  * under the License.
  */
+using Serilog.Debugging;
 using System;
 using System.Net;
 using System.Net.Sockets;
@@ -41,10 +42,15 @@ namespace Splunk.Logging
     /// </remarks>
     public class TcpSocketWriter : IDisposable
     {
+        // Longest time that the constructor waits for the first connection attempt, and that
+        // Dispose waits for a connection attempt that is still in progress.
+        private static readonly TimeSpan ConnectWait = TimeSpan.FromSeconds(5);
+
         private FixedSizeQueue<string> eventQueue;
         private Thread queueListener;
         private ITcpReconnectionPolicy reconnectPolicy;
         private CancellationTokenSource tokenSource; // Must be private or Dispose will not function properly.
+        private readonly CancellationTokenSource abortConnect = new CancellationTokenSource();
         private Func<IPAddress, int, Socket> tryOpenSocket;
         private TaskCompletionSource<bool> disposed = new TaskCompletionSource<bool>();
 
@@ -53,13 +59,17 @@ namespace Splunk.Logging
         private int port;
 
         /// <summary>
-        /// Event that is invoked when reconnecting after a TCP session is dropped fails.
+        /// Event that is invoked when connecting or sending fails. Failures are also written to Serilog's SelfLog.
         /// </summary>
         public event Action<Exception> LoggingFailureHandler = (ex) => { };
 
         /// <summary>
         /// Construct a TCP socket writer that writes to the given host and port.
         /// </summary>
+        /// <remarks>
+        /// Waits up to five seconds for the first connection attempt. If it fails or takes longer,
+        /// entries are queued while the policy keeps trying to connect in the background.
+        /// </remarks>
         /// <param name="host">IPAddress of the host to open a TCP socket to.</param>
         /// <param name="port">TCP port to use on the target host.</param>
         /// <param name="policy">A TcpConnectionPolicy object defining reconnect behavior.</param>
@@ -74,96 +84,77 @@ namespace Splunk.Logging
             this.eventQueue = new FixedSizeQueue<string>(maxQueueSize);
             this.tokenSource = new CancellationTokenSource();
 
-            if (connect == null)
-            {
-                this.tryOpenSocket = (h, p) =>
-                {
-                    try
-                    {
-                        var socket = new Socket(SocketType.Stream, ProtocolType.Tcp);
-                        socket.Connect(host, port);
-                        return socket;
-                    }
-                    catch (SocketException e)
-                    {
-                        LoggingFailureHandler(e);
-                        throw;
-                    }
-                };
-            }
-            else
-            {
-                this.tryOpenSocket = (h, p) =>
-                {
-                    try
-                    {
-                        return connect(h, p);
-                    }
-                    catch (SocketException e)
-                    {
-                        LoggingFailureHandler(e);
-                        throw;
-                    }
-                };
-            }
+            var openSocket = connect ?? OpenSocket;
+            var firstAttemptFinished = new TaskCompletionSource<bool>();
 
-            var threadReady = new TaskCompletionSource<bool>();
+            this.tryOpenSocket = (h, p) =>
+            {
+                try
+                {
+                    return openSocket(h, p);
+                }
+                catch (SocketException e)
+                {
+                    ReportFailure(e);
+                    firstAttemptFinished.TrySetResult(false);
+                    throw;
+                }
+            };
 
             queueListener = new Thread(() =>
             {
                 try
                 {
                     this.socket = this.reconnectPolicy.Connect(tryOpenSocket, host, port, tokenSource.Token);
-                    threadReady.SetResult(true); // Signal the calling thread that we are ready.
+                    firstAttemptFinished.TrySetResult(true);
 
                     string entry = null;
                     while (this.socket != null) // null indicates that the thread has been cancelled and cleaned up.
                     {
-                        if (tokenSource.Token.IsCancellationRequested)
-                        {
-                            eventQueue.CompleteAdding();
-                            // Post-condition: no further items will be added to the queue, so there will be a finite number of items to handle.
-                            while (eventQueue.Count > 0)
-                            {
-                                entry = eventQueue.Dequeue();
-                                try
-                                {
-                                    this.socket.Send(Encoding.UTF8.GetBytes(entry));
-                                }
-                                catch (SocketException ex)
-                                {
-                                    LoggingFailureHandler(ex);
-                                }
-                            }
-                            break;
-                        }
-                        else if (entry == null)
-                        {
-                            entry = eventQueue.Dequeue(tokenSource.Token);
-                        }
-                        else if (entry != null)
+                        if (entry == null)
                         {
                             try
                             {
-                                if (this.socket.Send(Encoding.UTF8.GetBytes(entry)) != -1)
-                                {
-                                    entry = null;
-                                }
+                                entry = eventQueue.Dequeue(tokenSource.Token);
                             }
-                            catch (SocketException ex)
+                            catch (OperationCanceledException)
                             {
-                                LoggingFailureHandler(ex);
-                                this.socket = this.reconnectPolicy.Connect(tryOpenSocket, host, port, tokenSource.Token);
+                                // Disposing: accept no more entries, then send the ones already queued.
+                                eventQueue.CompleteAdding();
+                                if (eventQueue.Count == 0)
+                                {
+                                    break;
+                                }
+                                entry = eventQueue.Dequeue();
                             }
+                        }
+
+                        try
+                        {
+                            if (this.socket.Send(Encoding.UTF8.GetBytes(entry)) != -1)
+                            {
+                                entry = null;
+                            }
+                        }
+                        catch (SocketException ex)
+                        {
+                            ReportFailure(ex);
+                            this.socket.Dispose();
+                            this.socket = this.reconnectPolicy.Connect(tryOpenSocket, host, port, tokenSource.Token);
                         }
                     }
                 }
                 catch (Exception e)
                 {
-                    LoggingFailureHandler(e);
+                    // Stopping with nothing left to send is a normal shutdown.
+                    if (!tokenSource.IsCancellationRequested || eventQueue.Count > 0)
+                    {
+                        ReportFailure(e);
+                    }
                 }
                 finally
                 {
+                    firstAttemptFinished.TrySetResult(false);
                     if (socket != null)
                     {
                         socket.Close();
@@ -175,7 +166,41 @@ namespace Splunk.Logging
             });
             queueListener.IsBackground = true; // Prevent the thread from blocking the process from exiting.
             queueListener.Start();
-            threadReady.Task.Wait();
+            firstAttemptFinished.Task.Wait(ConnectWait);
+        }
+
+        private Socket OpenSocket(IPAddress host, int port)
+        {
+            var socket = new Socket(SocketType.Stream, ProtocolType.Tcp);
+            try
+            {
+                using (abortConnect.Token.Register(socket.Dispose))
+                {
+                    socket.Connect(host, port);
+                }
+                return socket;
+            }
+            catch
+            {
+                socket.Dispose();
+                throw;
+            }
+        }
+
+        private void ReportFailure(Exception exception)
+        {
+            // An exception from either handler must not end the process from the writer thread.
+            try
+            {
+                SelfLog.WriteLine("Failed to connect or send to Splunk over TCP at {0}:{1}: {2}", host, port, exception);
+            }
+            catch { }
+
+            try
+            {
+                LoggingFailureHandler(exception);
+            }
+            catch { }
         }
 
         /// <inheritdoc/>
@@ -184,7 +209,9 @@ namespace Splunk.Logging
             // The following operations are idempotent. Issue a cancellation to tell the
             // writer thread to stop the queue from accepting entries and write what it has
             // before cleaning up, then wait until that cleanup is finished.
+            // A connection attempt in progress gets a short time to finish, so that queued entries can still be sent.
             this.tokenSource.Cancel();
+            this.abortConnect.CancelAfter(ConnectWait);
             Task.Run(async () => await disposed.Task).Wait();
         }
 

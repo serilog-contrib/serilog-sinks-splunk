@@ -13,7 +13,8 @@ var splunk = builder.AddDockerfile("splunk", "../splunk")
     .WithEnvironment("SPLUNK_START_ARGS", "--accept-license --answer-yes --seed-passwd changeme")
     .WithEnvironment("SPLUNK_PASSWORD", splunkPassword);
 
-builder.AddProject<Projects.Sample>("sample")
+// AddProject cannot choose a framework, and the sample targets several.
+builder.AddExecutable("sample", "dotnet", "../Sample", "run", "--framework", "net10.0")
     .WaitFor(splunk)
     .WithEnvironment("SPLUNK_HEC_ENDPOINT", splunk.GetEndpoint("hec"))
     .WithEnvironment("SPLUNK_HEC_TOKEN", "00112233-4455-6677-8899-AABBCCDDEEFF");
